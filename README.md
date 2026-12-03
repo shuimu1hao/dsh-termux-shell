@@ -2,11 +2,22 @@
 
 DeepSeek Harness（dsh）在 **Android / Termux** 上的 shell 工具插件：注册一个 `termux_bash` 工具，通过 `ctx.subprocess` 直接运行 `bash -c`。
 
-## 环境声明（Environment）
+## 适用范围（Environment / Compatibility）
 
-本项目在 **MIUI 系统 + 小米 10 手机 + Termux（Android）** 环境下开发与验证。
-如果你在本地部署失败，可能与本地系统环境（系统版本、Android 权限、Termux 配置等）有关，而非项目本身的问题。
-此时可以让你的 AI Agent 查阅 **Android 官方文档**、**Termux 官方文档** 以及 **你所用系统的官方文档** 来排查解决。
+本插件的兼容性是**逐机型、逐系统版本**验证的，结论不能外推。各版本的实测环境如下：
+
+| 版本 | 验证环境 | 说明 |
+|---|---|---|
+| ≤ 0.1.x | 小米 10 + MIUI + Termux | 仅在该机型/系统上验证。**不适用于 vivo X200 等其他机型**：这些机器上会话首条消息必然报 `EACCES ... link ...session.v4.jsonl.zstd`，需要 0.2.0+ |
+| 0.2.0 | vivo X200（V2415A）+ Android 16（API 36）+ OriginOS + Termux | 当前版本，已在该环境实测（`node --test` 19 项 + `dsh web` 端到端） |
+
+**0.2.0 也不保证适用于其他手机/系统。** 原因：
+
+- 不同厂商 ROM 对 `link(2)`、应用私有存储、FUSE 挂载（`/storage/emulated/0`）的策略不同，硬链接被拒只是本机观察到的行为；
+- 插件依赖 dsh 内部服务（`sessionPersistence`、`ctx.subprocess`）与 Termux 的路径约定。dsh 升级或 ROM 改动都可能让兼容层失效——`lib/compat.js` 会 feature-detect 并静默跳过，此时插件仍可加载，但会话日志问题会回归；
+- 只用过本机一种 Termux 构建与一种 dsh 版本（`0.2.2-rc.5`）验证，未覆盖多版本矩阵。
+
+因此：部署失败时先怀疑本机机型/系统差异，不要假设本项目已验证过你的环境。排查可让 AI Agent 查阅 **Android 官方文档**、**Termux 官方文档** 与 **你所用系统的官方文档**，或对照 [docs/INSTALL-Termux.md](docs/INSTALL-Termux.md) 的常见问题表。
 
 ## 为什么需要它
 
@@ -124,6 +135,7 @@ MIT License，见 [LICENSE](LICENSE)。
 - **0.2.0**
   - 修复 Android 上会话首条消息必然失败的问题：dsh 用硬链接发布会话日志，而 Android 拒绝 `link(2)`。插件现在注入 `sessionPersistence`，在 `EACCES` 时改用 `rename` 原子发布，dsh 本体保持原版。
   - 新增 `lib/compat.js`、`test/compat.test.mjs` 与 `./compat` 导出。
+  - 文档：补充机型/系统适用范围声明——≤ 0.1.x 仅验证于小米 10 / MIUI，0.2.0 仅验证于 vivo X200 / Android 16 / OriginOS，不保证适用于其他机型。
 - **0.1.2**
   - 新增 Web 参数表单：在 Plugins 页面进入 `dsh-termux-shell` → `termux-bash` 行，可直接编辑 Shell 路径、默认目录、超时、输出上限、spill 上限、宽限期与无隔离开关，保存进 profile 配置（`plugins.row.config` + `ctx.configForms`）。
   - `Config` 字段全部标记 `volatile`，Host 才会把该行投影成可编辑的表单；保存后下一次 `termux_bash` 调用即生效，无需重启。
