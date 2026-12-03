@@ -22,6 +22,16 @@ dsh 自带的 bash 工具走 `@deepseek-ai/dsh-sandbox-local`，其 runner 链�
 - 输出上限 64 KiB（尾部截断），超出部分写 spill 文件
 - 复用 `@deepseek-ai/dsh-subprocess` 的进程管理：超时 `SIGTERM` → `SIGKILL`、调用取消、组合卸载时回收进程
 
+## 会话日志兼容（Android 硬链接）
+
+Android 在应用私有存储和共享存储上都拒绝硬链接（`link(2)` 返回 `EACCES`）。dsh 的会话日志（JSONL）首次落盘时用「临时文件 + 硬链接」发布，因此每个会话的第一条消息都会失败：
+
+```
+dsh: EACCES: permission denied, link '.../session.v4.jsonl.zstd.<hex>.tmp' -> '.../session.v4.jsonl.zstd'
+```
+
+本插件注入 `sessionPersistence` 服务，只包住它的 `materialize`（首次落盘）：硬链接被拒时，用同样的编码内容改为 `rename` 原子发布。后续追加是普通写入，不经过硬链接。dsh 本体不做任何修改；如果服务内部结构与预期不符（例如 dsh 升级后改名），包装会自动跳过，不影响其他功能。
+
 ## 安装
 
 ```bash
@@ -78,12 +88,14 @@ dsh-termux-shell/
 ├── client.js           # Web 端：Plugins 页面的参数表单
 ├── lib/
 │   ├── index.js        # 插件定义：Config、termux_bash 工具、system prompt 章节
+│   ├── compat.js       # Android 兼容：会话日志硬链接失败时改用 rename 发布
 │   └── termux.js       # 纯函数：shell 解析、环境构造、结果渲染、模型可见文案
 ├── locale/             # en/zh 显示元数据
 ├── icon.svg
 ├── docs/
 │   └── INSTALL-Termux.md  # Termux 安装教程
 ├── test/
+│   ├── compat.test.mjs # 会话日志 rename 兜底（假服务 + 真实临时目录）
 │   └── termux.test.mjs # node --test 单元测试
 ├── README.md
 ├── LICENSE
@@ -109,6 +121,9 @@ MIT License，见 [LICENSE](LICENSE)。
 
 ## 变更记录
 
+- **0.2.0**
+  - 修复 Android 上会话首条消息必然失败的问题：dsh 用硬链接发布会话日志，而 Android 拒绝 `link(2)`。插件现在注入 `sessionPersistence`，在 `EACCES` 时改用 `rename` 原子发布，dsh 本体保持原版。
+  - 新增 `lib/compat.js`、`test/compat.test.mjs` 与 `./compat` 导出。
 - **0.1.2**
   - 新增 Web 参数表单：在 Plugins 页面进入 `dsh-termux-shell` → `termux-bash` 行，可直接编辑 Shell 路径、默认目录、超时、输出上限、spill 上限、宽限期与无隔离开关，保存进 profile 配置（`plugins.row.config` + `ctx.configForms`）。
   - `Config` 字段全部标记 `volatile`，Host 才会把该行投影成可编辑的表单；保存后下一次 `termux_bash` 调用即生效，无需重启。

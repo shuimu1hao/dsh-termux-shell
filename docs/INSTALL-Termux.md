@@ -41,7 +41,7 @@ ls "$HOME/dsh-plugins/dsh-termux-shell"
 node -e "console.log(require(process.env.HOME + '/dsh-plugins/dsh-termux-shell/package.json').version)"
 ```
 
-版本应为 `0.1.2` 或更新。
+版本应为 `0.2.0` 或更新（0.2.0 修复了 Android 上会话日志硬链接失败的问题，低于它每个会话的首条消息都会报 `EACCES`）。
 
 ## 2. 安装到 profile
 
@@ -128,6 +128,7 @@ dsh plugin --profile web remove dsh-termux-shell
 | 安装后没有 `termux_bash` | 没重启 dsh；或插件行被禁用；检查 `dsh --version` 是否满足 `engines.dsh` |
 | 页面没有参数表单 | 重启后仍没有：确认 bundle 已启用，并检查 Plugins 里该行是否为 `termux-bash` |
 | `EACCES` / `operation not permitted` | 源码或 profile 在共享存储上，移到 `$HOME` 后重装 |
+| 每条消息都报 `EACCES: permission denied, link ...session.v4.jsonl.zstd...` | Android 拒绝硬链接；升级插件到 0.2.0+（会话日志改用 rename 发布），重启 dsh |
 | 内置 bash 报 `SANDBOX_UNAVAILABLE` | 这是预期行为；改用 `termux_bash`（`danger-full-access` 预设下内置 bash 也可用） |
 
 ## 安全说明
