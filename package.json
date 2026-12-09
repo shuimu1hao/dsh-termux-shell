@@ -1,6 +1,6 @@
 {
   "name": "dsh-termux-shell",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Termux/Android compatibility for DeepSeek Harness: termux_bash tool (no sandbox backend) and a session-log hard-link fallback",
   "type": "module",
   "main": "lib/index.js",

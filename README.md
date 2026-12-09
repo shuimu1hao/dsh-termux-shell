@@ -9,7 +9,8 @@ DeepSeek Harness（dsh）在 **Android / Termux** 上的 shell 工具插件：�
 | 版本 | 验证环境 | 说明 |
 |---|---|---|
 | ≤ 0.1.x | 小米 10 + MIUI + Termux | 仅在该机型/系统上验证。**不适用于 vivo X200 等其他机型**：这些机器上会话首条消息必然报 `EACCES ... link ...session.v4.jsonl.zstd`，需要 0.2.0+ |
-| 0.2.0 | vivo X200（V2415A）+ Android 16（API 36）+ OriginOS + Termux | 当前版本，已在该环境实测（`node --test` 19 项 + `dsh web` 端到端） |
+| 0.2.0 | vivo X200（V2415A）+ Android 16（API 36）+ OriginOS + Termux | 已在该环境实测（`node --test` 19 项 + `dsh web` 端到端） |
+| 0.3.0 | 同上（vivo X200 / Android 16 / OriginOS / Termux） | 当前版本；只改模型可见文案与文档，未新增平台相关代码，`node --test` 21 项通过 |
 
 **0.2.0 也不保证适用于其他手机/系统。** 原因：
 
@@ -28,10 +29,31 @@ dsh 自带的 bash 工具走 `@deepseek-ai/dsh-sandbox-local`，其 runner 链�
 ## 功能
 
 - `termux_bash` 工具参数：`command`（必填）、`description`（必填）、`workdir`、`timeoutMs`
+- **工作区/临时文件约定**（0.3.0 起）：工具描述与 system prompt 章节都会写入草稿归 `<workspace>/.tmp/`、一次性文件走 `$TMPDIR`、不往 `$HOME` 根写脚本等规则，见下节
 - Termux 环境：`$PREFIX/bin` 置于 `PATH` 首位、`TMPDIR=$PREFIX/tmp`、UTF-8 locale、`TERM=dumb`/`NO_COLOR=1`/`PAGER=cat`
 - 输出与内置 bash 工具一致的形态：stdout、`[stderr]`、`[exit code: N]` / `[killed by signal: X]` / `[timed out after Nms]`
 - 输出上限 64 KiB（尾部截断），超出部分写 spill 文件
 - 复用 `@deepseek-ai/dsh-subprocess` 的进程管理：超时 `SIGTERM` → `SIGKILL`、调用取消、组合卸载时回收进程
+
+## 工作区与临时文件约定（0.3.0）
+
+Android 上把临时文件和脚本写进 `$HOME` 是一个反复出现的漂移问题，原因在本机是实测过的：
+
+- 工作区通常在 `/storage/emulated/0`（FUSE）：`chmod +x` 报 `Permission denied`、`ln -s` 直接失败，`.bin/*`、venv、编译产物都落不了地；一旦需要可执行位或符号链接，"挪到能跑的地方" 默认就是 `$HOME`。
+- 不少工具硬编码 `$HOME`：`~/.npm`、`~/.cache`、`~/.config`、`~/.shortcuts`（Termux:Widget 强制位置）。
+- 没有成文规则时，第一条 `write` 一旦把路径定成 `~/xxx.sh`，后续所有 `edit` 都会顺着绝对路径继续走，越走越远，最后工作区里只剩文档。
+
+本插件现在把规则直接写进**模型可见的两处文本**（`lib/termux.js` 的 `TERMUX_WORKSPACE_RULES`，同时拼进工具描述和 system prompt 章节），每个新会话的第一轮就能读到：
+
+| 规则 | 要求 |
+|---|---|
+| 草稿/生成物 | 放 `<workspace>/.tmp/`，任务收尾删除 |
+| 一次性中间文件 | 用 `$TMPDIR`（Termux 的 `$PREFIX/tmp`，本来就不在 `$HOME`） |
+| 脚本 | 不写进 `$HOME` 根，写在工作区里用 `bash <script>` 跑（FUSE 没有可执行位，本来也只能这么跑） |
+| 例外 | 只有真正属于家目录的路径（`~/.config`、Termux:Widget 要求的 `~/.shortcuts`、npm/pip 缓存）才写 `$HOME`，且动手前说明理由、收尾报告留下的东西 |
+| 已漂移的文件 | 已经在 `$HOME` 且被反复编辑的文件，迁回工作区，而不是接着在原地改 |
+
+这是**提示层约束**，不是沙箱：`termux_bash` 依旧以进程权限执行任意命令，插件不会拦截对 `$HOME` 的写入。规则的可执行性靠 `test/termux.test.mjs` 里的文案断言保证（关键词缺失会测试失败）。
 
 ## 会话日志兼容（Android 硬链接）
 
@@ -120,7 +142,7 @@ cd ~/dsh-plugins/dsh-termux-shell
 node --test
 ```
 
-单元测试覆盖环境构造、shell 解析、结果渲染与模型可见文案；端到端验证通过 `dsh <profile> '用 termux_bash 执行 …'` 完成。
+单元测试覆盖环境构造、shell 解析、结果渲染与模型可见文案（含工作区/临时文件约定的关键词与两处文本的一致性）；端到端验证通过 `dsh <profile> '用 termux_bash 执行 …'` 完成。
 
 ## 安全说明
 
@@ -132,6 +154,10 @@ MIT License，见 [LICENSE](LICENSE)。
 
 ## 变更记录
 
+- **0.3.0**
+  - 新增工作区/临时文件约定：`TERMUX_WORKSPACE_RULES` 同时写入 `termux_bash` 工具描述和 system prompt 章节，约束草稿进 `<workspace>/.tmp/`、一次性文件走 `$TMPDIR`、不往 `$HOME` 根写或被反复 `edit` 脚本，只有家目录专有路径例外。
+  - 新增两条文案单元测试（规则关键词、两处文本都带上规则），`node --test` 21 项通过。
+  - README：新增「工作区与临时文件约定」一节，说明 FUSE 无执行位、工具硬编码 `$HOME` 与路径漂移的成因。
 - **0.2.0**
   - 修复 Android 上会话首条消息必然失败的问题：dsh 用硬链接发布会话日志，而 Android 拒绝 `link(2)`。插件现在注入 `sessionPersistence`，在 `EACCES` 时改用 `rename` 原子发布，dsh 本体保持原版。
   - 新增 `lib/compat.js`、`test/compat.test.mjs` 与 `./compat` 导出。

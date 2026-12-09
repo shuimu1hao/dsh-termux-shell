@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { TERMUX_BASH_DESCRIPTION, TERMUX_BASH_SECTION, buildTermuxEnv, renderTermuxResult, resolveShellPath, shellCandidates } from '../lib/termux.js';
+import { TERMUX_BASH_DESCRIPTION, TERMUX_BASH_SECTION, TERMUX_WORKSPACE_RULES, buildTermuxEnv, renderTermuxResult, resolveShellPath, shellCandidates } from '../lib/termux.js';
 
 const PREFIX = '/data/data/com.termux/files/usr';
 
@@ -89,4 +89,21 @@ test('model-facing text is accurate for both permission modes', () => {
 	assert.match(TERMUX_BASH_SECTION, /unconfined/);
 	// The built-in bash works under danger-full-access, so no blanket claim.
 	assert.doesNotMatch(TERMUX_BASH_SECTION, /for every shell command/);
+});
+
+test('workspace rules keep scratch files out of the home directory', () => {
+	assert.match(TERMUX_WORKSPACE_RULES, /<workspace>\/\.tmp\//);
+	assert.match(TERMUX_WORKSPACE_RULES, /\$TMPDIR/);
+	assert.match(TERMUX_WORKSPACE_RULES, /Do not create scripts or drafts in the `\$HOME` root/);
+	assert.match(TERMUX_WORKSPACE_RULES, /`bash <script>`/);
+	assert.match(TERMUX_WORKSPACE_RULES, /`~\/\.config`/);
+	assert.match(TERMUX_WORKSPACE_RULES, /Termux:Widget/);
+	assert.match(TERMUX_WORKSPACE_RULES, /move it into the workspace/);
+});
+
+test('the rules reach the model through both the tool text and the prompt section', () => {
+	assert.ok(TERMUX_BASH_SECTION.includes(TERMUX_WORKSPACE_RULES));
+	assert.match(TERMUX_BASH_DESCRIPTION, /<workspace>\/\.tmp\//);
+	assert.match(TERMUX_BASH_DESCRIPTION, /\$TMPDIR/);
+	assert.match(TERMUX_BASH_DESCRIPTION, /`\$HOME` root/);
 });
