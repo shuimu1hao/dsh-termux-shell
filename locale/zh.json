@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Termux 终端",
-    "description": "为 Android/Termux 提供 termux_bash（内置 bash 无沙箱后端时使用），参数可在本插件行页面直接修改。"
+    "description": "为 Android/Termux 提供 termux_bash（内置 bash 无沙箱后端时使用），并修复侧边栏终端与会话日志在 Android 上的兼容问题；参数可在本插件行页面直接修改。"
   }
 }

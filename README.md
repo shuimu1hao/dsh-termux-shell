@@ -1,6 +1,6 @@
 # dsh-termux-shell
 
-DeepSeek Harness（dsh）在 **Android / Termux** 上的 shell 工具插件：注册一个 `termux_bash` 工具，通过 `ctx.subprocess` 直接运行 `bash -c`。
+DeepSeek Harness（dsh）在 **Android / Termux** 上的兼容插件：注册一个 `termux_bash` 工具，通过 `ctx.subprocess` 直接运行 `bash -c`；同时补上 Android 缺少的两处平台支持——会话日志的原子发布（硬链接被拒时改用 rename）和**侧边栏终端所需的进程检查器**。
 
 ## 适用范围（Environment / Compatibility）
 
@@ -10,7 +10,8 @@ DeepSeek Harness（dsh）在 **Android / Termux** 上的 shell 工具插件：�
 |---|---|---|
 | ≤ 0.1.x | 小米 10 + MIUI + Termux | 仅在该机型/系统上验证。**不适用于 vivo X200 等其他机型**：这些机器上会话首条消息必然报 `EACCES ... link ...session.v4.jsonl.zstd`，需要 0.2.0+ |
 | 0.2.0 | vivo X200（V2415A）+ Android 16（API 36）+ OriginOS + Termux | 已在该环境实测（`node --test` 19 项 + `dsh web` 端到端） |
-| 0.3.0 | 同上（vivo X200 / Android 16 / OriginOS / Termux） | 当前版本；只改模型可见文案与文档，未新增平台相关代码，`node --test` 21 项通过 |
+| 0.3.0 | 同上（vivo X200 / Android 16 / OriginOS + Termux） | 只改模型可见文案与文档，未新增平台相关代码，`node --test` 21 项通过 |
+| 0.4.0 | 同上（vivo X200 / Android 16 / OriginOS + Termux） | 当前版本；新增侧边栏终端的 Android 进程检查器（见下文），`node --test` 27 项通过 |
 
 **0.2.0 也不保证适用于其他手机/系统。** 原因：
 
@@ -26,6 +27,14 @@ dsh 自带的 bash 工具走 `@deepseek-ai/dsh-sandbox-local`，其 runner 链�
 
 插件还会通过 system prompt 章节提示模型：沙箱预设下内置 `bash` 不可用，请改用 `termux_bash`；`danger-full-access` 下两者都可用。
 
+第三个问题是 Web 侧边栏终端。`subprocess-local` 在分配 PTY 前构造“终端进程检查器”，该工厂只认识 `linux` / `darwin` / `win32`，在 Termux（`process.platform === 'android'`）上直接抛错，于是 **新建终端** 每次都失败：
+
+```
+终端错误：subprocess-local: terminal inspection is unsupported on platform android
+```
+
+Android 的 `/proc` 就是 Linux 的那一套，`LinuxProcessInspector` 在同 UID 下可原样工作；插件因此通过 `subprocess.terminalInspector` 这个注入点装上 Linux 检查器，见下文。
+
 ## 功能
 
 - `termux_bash` 工具参数：`command`（必填）、`description`（必填）、`workdir`、`timeoutMs`
@@ -34,6 +43,8 @@ dsh 自带的 bash 工具走 `@deepseek-ai/dsh-sandbox-local`，其 runner 链�
 - 输出与内置 bash 工具一致的形态：stdout、`[stderr]`、`[exit code: N]` / `[killed by signal: X]` / `[timed out after Nms]`
 - 输出上限 64 KiB（尾部截断），超出部分写 spill 文件
 - 复用 `@deepseek-ai/dsh-subprocess` 的进程管理：超时 `SIGTERM` → `SIGKILL`、调用取消、组合卸载时回收进程
+- **Web 侧边栏终端**（0.4.0 起）：安装 Android 上缺失的进程检查器，使右侧边栏的 **新建终端** 能正常分配 PTY、显示输出、响应 Ctrl-C 并干净退出
+- **会话日志原子发布**（0.2.0 起）：硬链接被 Android 拒绝时改用 rename，会话首条消息不再报 `EACCES ... link`
 
 ## 工作区与临时文件约定（0.3.0）
 
@@ -64,6 +75,34 @@ dsh: EACCES: permission denied, link '.../session.v4.jsonl.zstd.<hex>.tmp' -> '.
 ```
 
 本插件注入 `sessionPersistence` 服务，只包住它的 `materialize`（首次落盘）：硬链接被拒时，用同样的编码内容改为 `rename` 原子发布。后续追加是普通写入，不经过硬链接。dsh 本体不做任何修改；如果服务内部结构与预期不符（例如 dsh 升级后改名），包装会自动跳过，不影响其他功能。
+
+## 侧边栏终端兼容（Android 进程检查器）
+
+右侧边栏的 **新建终端** 走 `subprocess-local.spawnTerminal`。`spawnTerminal` 在做任何其他事之前先调用 `createProcessInspector()` 构造进程检查器（用于前台进程组、活动状态和退出清理），而这个工厂只实现了 `linux` / `darwin` / `win32`：
+
+```js
+if (platform === 'linux') return new LinuxProcessInspector(arch, internals)
+if (platform === 'darwin') return new MacProcessInspector(internals)
+if (platform === 'win32') return createWindowsProcessInspector()
+throw new Error(`subprocess-local: terminal inspection is unsupported on platform ${platform}`)
+```
+
+Termux 里 Node 的 `process.platform` 是 `android`，所以这一行直接抛错，PTY 根本没被创建，浏览器只收到：
+
+```
+终端错误：subprocess-local: terminal inspection is unsupported on platform android
+```
+
+Android 的 `/proc` 与 Linux 相同（`/proc/<pid>/stat`、`/proc/<pid>/fd/0`，同 UID 进程可读），`kill(-pgid)` 也可用，因此 `LinuxProcessInspector` 在 Termux 上原样可用。`LocalSubprocessRuntime` 为此保留了公开注入点 `terminalInspector`（源码注释为 “Test hook for platform process inspection; production resolves lazily on terminal spawn”）。本插件在 `apply` 时：
+
+1. 只在 `process.platform === 'android'` 时动作；
+2. 只在服务确实声明了 `terminalInspector`、且当前为空时注入，不碰远程 provider，也不覆盖别人已装的检查器；
+3. 从已安装的 dsh 树里取 `createProcessInspector`：`lib/runner-launch-*.js` 是带哈希的打包 chunk、导出名被压缩（`createProcessInspector as D`），所以按函数名/错误文案匹配，而不是按导出键取；
+4. 用 `createProcessInspector('linux', process.arch)` 构造并写回；卸载时只在值仍是自己装的那个时复原。
+
+dsh 本体不做任何修改。任何一步不成立（chunk 找不到、注入点缺失、dsh 升级改结构）都只打一条 warning 并保持原状，插件其余功能不受影响。定位顺序：`$DSH_SUBPROCESS_LOCAL_DIR` → 运行入口（`process.argv[1]`）的 Node 解析 → 入口路径里的 `node_modules/@deepseek-ai/` → 入口/cwd 祖先目录与 `$HOME` 下的安装目录。
+
+验证过的行为（vivo X200 / Android 16 / Termux）：PTY 分配成功、`printf` 输出可见、`sleep 30` 期间 `foregroundPgid` 切到子进程、Ctrl-C 回到提示符、`terminate()` 干净退出。
 
 ## 安装
 
@@ -122,6 +161,7 @@ dsh-termux-shell/
 ├── lib/
 │   ├── index.js        # 插件定义：Config、termux_bash 工具、system prompt 章节
 │   ├── compat.js       # Android 兼容：会话日志硬链接失败时改用 rename 发布
+│   ├── terminal-compat.js # Android 兼容：给 subprocess-local 注入 Linux 进程检查器（侧边栏终端）
 │   └── termux.js       # 纯函数：shell 解析、环境构造、结果渲染、模型可见文案
 ├── locale/             # en/zh 显示元数据
 ├── icon.svg
@@ -129,6 +169,7 @@ dsh-termux-shell/
 │   └── INSTALL-Termux.md  # Termux 安装教程
 ├── test/
 │   ├── compat.test.mjs # 会话日志 rename 兜底（假服务 + 真实临时目录）
+│   ├── terminal-compat.test.mjs # 进程检查器注入：平台判定、既有值、注入点、加载失败
 │   └── termux.test.mjs # node --test 单元测试
 ├── README.md
 ├── LICENSE
@@ -142,7 +183,7 @@ cd ~/dsh-plugins/dsh-termux-shell
 node --test
 ```
 
-单元测试覆盖环境构造、shell 解析、结果渲染与模型可见文案（含工作区/临时文件约定的关键词与两处文本的一致性）；端到端验证通过 `dsh <profile> '用 termux_bash 执行 …'` 完成。
+单元测试覆盖环境构造、shell 解析、结果渲染、模型可见文案（含工作区/临时文件约定的关键词与两处文本的一致性）以及进程检查器注入；端到端验证通过 `dsh <profile> '用 termux_bash 执行 …'` 和重启后的 Web 侧边栏 **新建终端** 完成。
 
 ## 安全说明
 
@@ -154,6 +195,9 @@ MIT License，见 [LICENSE](LICENSE)。
 
 ## 变更记录
 
+- **0.4.0**
+  - 修复 Web 侧边栏 **新建终端** 在 Android 上必然失败的问题（`subprocess-local: terminal inspection is unsupported on platform android`）：新增 `lib/terminal-compat.js`，通过 `subprocess.terminalInspector` 注入 `createProcessInspector('linux', …)`。
+  - 新增 `test/terminal-compat.test.mjs`（5 项）与 `./terminal-compat` 导出，`node --test` 27 项通过。
 - **0.3.0**
   - 新增工作区/临时文件约定：`TERMUX_WORKSPACE_RULES` 同时写入 `termux_bash` 工具描述和 system prompt 章节，约束草稿进 `<workspace>/.tmp/`、一次性文件走 `$TMPDIR`、不往 `$HOME` 根写或被反复 `edit` 脚本，只有家目录专有路径例外。
   - 新增两条文案单元测试（规则关键词、两处文本都带上规则），`node --test` 21 项通过。

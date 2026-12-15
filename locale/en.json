@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Termux shell",
-    "description": "Adds termux_bash for Android/Termux, where the built-in bash has no sandbox backend, with parameters editable on this row's page."
+    "description": "Adds termux_bash for Android/Termux, fixes the sidebar terminal and session-log publication on Android, with parameters editable on this row's page."
   }
 }

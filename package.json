@@ -1,13 +1,14 @@
 {
   "name": "dsh-termux-shell",
-  "version": "0.3.0",
-  "description": "Termux/Android compatibility for DeepSeek Harness: termux_bash tool (no sandbox backend) and a session-log hard-link fallback",
+  "version": "0.4.0",
+  "description": "Termux/Android compatibility for DeepSeek Harness: termux_bash tool (no sandbox backend), a session-log hard-link fallback, and the Android process inspector the Web sidebar terminal needs",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
     ".": "./lib/index.js",
     "./client": "./client.js",
     "./compat": "./lib/compat.js",
+    "./terminal-compat": "./lib/terminal-compat.js",
     "./termux": "./lib/termux.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
@@ -17,6 +18,7 @@
     "lib/index.js",
     "lib/compat.js",
     "lib/termux.js",
+    "lib/terminal-compat.js",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
@@ -32,7 +34,7 @@
   },
   "homepage": "https://github.com/shuimu1hao/dsh-termux-shell",
   "engines": {
-    "dsh": ">=0.2.2-rc.3 <0.3.0"
+    "dsh": ">=0.2.2-rc.3 <0.4.0"
   },
   "dsh": {
     "bundle": {

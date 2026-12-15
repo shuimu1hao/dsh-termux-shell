@@ -48,7 +48,7 @@ ls "$HOME/dsh-plugins/dsh-termux-shell"
 node -e "console.log(require(process.env.HOME + '/dsh-plugins/dsh-termux-shell/package.json').version)"
 ```
 
-版本应为 `0.2.0` 或更新（0.2.0 修复了 Android 上会话日志硬链接失败的问题，低于它每个会话的首条消息都会报 `EACCES`；0.3.0 起还带有工作区/临时文件约定，避免草稿漂到 `$HOME`）。
+版本应为 `0.4.0` 或更新（0.2.0 修复了 Android 上会话日志硬链接失败的问题，低于它每个会话的首条消息都会报 `EACCES`；0.3.0 起带有工作区/临时文件约定，避免草稿漂到 `$HOME`；0.4.0 起修复 Web 侧边栏终端）。
 
 ## 2. 安装到 profile
 
@@ -138,6 +138,7 @@ dsh plugin --profile web remove dsh-termux-shell
 | `EACCES` / `operation not permitted` | 源码或 profile 在共享存储上，移到 `$HOME` 后重装 |
 | 每条消息都报 `EACCES: permission denied, link ...session.v4.jsonl.zstd...` | Android 拒绝硬链接；升级插件到 0.2.0+（会话日志改用 rename 发布），重启 dsh |
 | 内置 bash 报 `SANDBOX_UNAVAILABLE` | 这是预期行为；改用 `termux_bash`（`danger-full-access` 预设下内置 bash 也可用） |
+| 侧边栏「新建终端」报 `subprocess-local: terminal inspection is unsupported on platform android` | Android 上 `createProcessInspector` 没有可用的平台分支；升级插件到 0.4.0+ 并重启 dsh。若仍失败，查看 dsh 启动日志里是否出现 `dsh-termux-shell: the Web sidebar terminal stays unavailable...`（说明找不到 dsh 安装树里的 `lib/runner-launch-*.js`） |
 | 模型仍把临时文件/脚本写到 `$HOME` | 0.3.0 起已把工作区约定写进工具描述与 system prompt（优先级低于 AGENTS.md 等强约束）；确认插件为 0.3.0+ 并重启，必要时再用 `AGENTS.md` 兜底 |
 
 ## 安全说明
