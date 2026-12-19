@@ -48,7 +48,19 @@ ls "$HOME/dsh-plugins/dsh-termux-shell"
 node -e "console.log(require(process.env.HOME + '/dsh-plugins/dsh-termux-shell/package.json').version)"
 ```
 
-版本应为 `0.4.0` 或更新（0.2.0 修复了 Android 上会话日志硬链接失败的问题，低于它每个会话的首条消息都会报 `EACCES`；0.3.0 起带有工作区/临时文件约定，避免草稿漂到 `$HOME`；0.4.0 起修复 Web 侧边栏终端）。
+版本应为 `0.5.0` 或更新（0.2.0 修复了 Android 上会话日志硬链接失败的问题，低于它每个会话的首条消息都会报 `EACCES`；0.3.0 起带有工作区/临时文件约定，避免草稿漂到 `$HOME`；0.4.0 起修复 Web 侧边栏终端；0.5.0 起修复 `read_image` 与图片上传）。
+
+## 1.5 安装图片支持依赖（0.5.0 起必需）
+
+插件把 sharp 的 WebAssembly 绑定声明为 `dependencies`，link 安装不会自动拉取，需要手动执行一次（来自 npm registry，纯 JS + wasm，不编译）：
+
+```bash
+cd "$HOME/dsh-plugins/dsh-termux-shell"
+npm install --omit=dev --legacy-peer-deps
+```
+
+- `--legacy-peer-deps` 必需：插件对 `@deepseek-ai/dsh-*` 的 peerDependencies 在本目录解析不到，npm 默认 peer 解析会报 `Cannot read properties of null (reading 'children')`。
+- 跳过这一步插件仍能加载、`termux_bash` 照常可用，但读图/传图仍报 `Could not load the "sharp" module using the android-arm64 runtime`，启动日志出现 `dsh-termux-shell: image reads/uploads stay unavailable because @img/sharp-wasm32 is not installed...`。
 
 ## 2. 安装到 profile
 
@@ -88,6 +100,7 @@ dsh web
 - 新会话里模型应能调用 `termux_bash`；沙箱预设（`read-only` / `workspace-write`）下内置 `bash` 会报 `SANDBOX_UNAVAILABLE`，用 `termux_bash`。
 - 0.3.0 起，新会话的 system prompt 里应出现“把草稿放 `<workspace>/.tmp/`、一次性文件用 `$TMPDIR`、不要往 `$HOME` 根写脚本”的约定；没有说明插件没生效或仍是旧版本。
 - Web 的 **Plugins** → `dsh-termux-shell` → `termux-bash` 行，页面底部有参数表单（0.1.2 起）。
+- 0.5.0 起，让模型 `read_image` 读一张 PNG/JPEG/WebP/GIF，或在聊天框上传一张图片：应正常显示而不是报 sharp android-arm64 错误；启动日志应有 `dsh-termux-shell: sharp WebAssembly fallback active...`。
 - 命令行核对组合结果：
 
 ```bash
@@ -114,9 +127,10 @@ dsh --profile web --dump-config | grep -A 3 'termux-bash'
 cd "$HOME/dsh-plugins/dsh-termux-shell"
 git pull            # git 安装
 # 或 zip 安装：重新执行第 1 节的下载解压，覆盖原目录
+npm install --omit=dev --legacy-peer-deps   # 0.5.0 起：同步图片支持依赖
 ```
 
-重启 dsh 生效。`link` 安装不需要重新执行 `dsh plugin add`。
+重启 dsh 生效（有 HMR 时，link 插件的文件改动在下一次 profile recomposition 热替换，无需重启）。`link` 安装不需要重新执行 `dsh plugin add`。dsh 升级换了 sharp 大版本后，把插件 `package.json` 里 `@img/sharp-wasm32` 的版本范围同步到宿主 sharp 的 `major.minor` 再重新 `npm install`。
 
 ## 6. 卸载
 
@@ -139,6 +153,10 @@ dsh plugin --profile web remove dsh-termux-shell
 | 每条消息都报 `EACCES: permission denied, link ...session.v4.jsonl.zstd...` | Android 拒绝硬链接；升级插件到 0.2.0+（会话日志改用 rename 发布），重启 dsh |
 | 内置 bash 报 `SANDBOX_UNAVAILABLE` | 这是预期行为；改用 `termux_bash`（`danger-full-access` 预设下内置 bash 也可用） |
 | 侧边栏「新建终端」报 `subprocess-local: terminal inspection is unsupported on platform android` | Android 上 `createProcessInspector` 没有可用的平台分支；升级插件到 0.4.0+ 并重启 dsh。若仍失败，查看 dsh 启动日志里是否出现 `dsh-termux-shell: the Web sidebar terminal stays unavailable...`（说明找不到 dsh 安装树里的 `lib/runner-launch-*.js`） |
+| 读图/传图报 `Could not load the "sharp" module using the android-arm64 runtime` | sharp 没有 Android 原生绑定；升级插件到 0.5.0+ 并在插件目录执行 `npm install --omit=dev --legacy-peer-deps`，然后重启 dsh（或触发一次 profile recomposition） |
+| 启动日志 `image reads/uploads stay unavailable because @img/sharp-wasm32 is not installed` | 上一行的依赖安装没做或失败；进插件目录重跑 `npm install --omit=dev --legacy-peer-deps` |
+| 启动日志 `sharp ... and the bundled @img/sharp-wasm32 ... differ in major.minor` | dsh 升级换了 sharp 版本；把插件依赖 `@img/sharp-wasm32` 改成宿主 sharp 的 `major.minor` 对应版本后重新 `npm install` |
+| 图片是 HEIC/HEIF 读不了 | dsh 部署层只接受 PNG/JPEG/WebP/GIF，与插件无关；先转成 JPEG |
 | 模型仍把临时文件/脚本写到 `$HOME` | 0.3.0 起已把工作区约定写进工具描述与 system prompt（优先级低于 AGENTS.md 等强约束）；确认插件为 0.3.0+ 并重启，必要时再用 `AGENTS.md` 兜底 |
 
 ## 安全说明

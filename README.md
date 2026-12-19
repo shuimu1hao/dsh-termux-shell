@@ -1,6 +1,6 @@
 # dsh-termux-shell
 
-DeepSeek Harness（dsh）在 **Android / Termux** 上的兼容插件：注册一个 `termux_bash` 工具，通过 `ctx.subprocess` 直接运行 `bash -c`；同时补上 Android 缺少的两处平台支持——会话日志的原子发布（硬链接被拒时改用 rename）和**侧边栏终端所需的进程检查器**。
+DeepSeek Harness（dsh）在 **Android / Termux** 上的兼容插件：注册一个 `termux_bash` 工具，通过 `ctx.subprocess` 直接运行 `bash -c`；同时补上 Android 缺少的三处平台支持——会话日志的原子发布（硬链接被拒时改用 rename）、**侧边栏终端所需的进程检查器**，以及**图片读写所需的 sharp WebAssembly 回退**（0.5.0 起）。
 
 ## 适用范围（Environment / Compatibility）
 
@@ -11,7 +11,8 @@ DeepSeek Harness（dsh）在 **Android / Termux** 上的兼容插件：注册一
 | ≤ 0.1.x | 小米 10 + MIUI + Termux | 仅在该机型/系统上验证。**不适用于 vivo X200 等其他机型**：这些机器上会话首条消息必然报 `EACCES ... link ...session.v4.jsonl.zstd`，需要 0.2.0+ |
 | 0.2.0 | vivo X200（V2415A）+ Android 16（API 36）+ OriginOS + Termux | 已在该环境实测（`node --test` 19 项 + `dsh web` 端到端） |
 | 0.3.0 | 同上（vivo X200 / Android 16 / OriginOS + Termux） | 只改模型可见文案与文档，未新增平台相关代码，`node --test` 21 项通过 |
-| 0.4.0 | 同上（vivo X200 / Android 16 / OriginOS + Termux） | 当前版本；新增侧边栏终端的 Android 进程检查器（见下文），`node --test` 27 项通过 |
+| 0.4.0 | 同上（vivo X200 / Android 16 / OriginOS + Termux） | 新增侧边栏终端的 Android 进程检查器（见下文），`node --test` 27 项通过 |
+| 0.5.0 | 同上（vivo X200 / Android 16 / OriginOS + Termux，dsh 0.3.0-rc.3） | 当前版本；新增 sharp WebAssembly 回退，修复 `read_image` 与图片上传（见下文），`node --test` 39 项通过 |
 
 **0.2.0 也不保证适用于其他手机/系统。** 原因：
 
@@ -45,6 +46,7 @@ Android 的 `/proc` 就是 Linux 的那一套，`LinuxProcessInspector` 在同 U
 - 复用 `@deepseek-ai/dsh-subprocess` 的进程管理：超时 `SIGTERM` → `SIGKILL`、调用取消、组合卸载时回收进程
 - **Web 侧边栏终端**（0.4.0 起）：安装 Android 上缺失的进程检查器，使右侧边栏的 **新建终端** 能正常分配 PTY、显示输出、响应 Ctrl-C 并干净退出
 - **会话日志原子发布**（0.2.0 起）：硬链接被 Android 拒绝时改用 rename，会话首条消息不再报 `EACCES ... link`
+- **图片读写**（0.5.0 起）：为宿主的 sharp 提供 WebAssembly 绑定，`read_image` 工具和 Web 界面上传/预览图片不再报 `Could not load the "sharp" module using the android-arm64 runtime`
 
 ## 工作区与临时文件约定（0.3.0）
 
@@ -104,6 +106,42 @@ dsh 本体不做任何修改。任何一步不成立（chunk 找不到、注入�
 
 验证过的行为（vivo X200 / Android 16 / Termux）：PTY 分配成功、`printf` 输出可见、`sleep 30` 期间 `foregroundPgid` 切到子进程、Ctrl-C 回到提示符、`terminate()` 干净退出。
 
+## 图片兼容（sharp WebAssembly 回退，0.5.0）
+
+dsh 的整条图片链路——`read_image` 工具、Web 界面上传图片、入库时的归一化/缩放、发给模型前的图片变体——都通过 `sharp` 解码（`@deepseek-ai/dsh-attachment-local` 懒加载它）。sharp 只为 linux/darwin/win32 提供原生绑定；Termux 里 `process.platform === 'android'`（bionic libc），没有 `@img/sharp-android-arm64`，于是**每一次读图/传图**都失败：
+
+```
+Could not load the "sharp" module using the android-arm64 runtime
+```
+
+sharp 自己的加载器有一个文档化的最后回退：`require('@img/sharp-wasm32/sharp.node')`，纯 WebAssembly 构建，任何 Node 支持的平台都能跑。dsh 安装树里没有装它。
+
+本插件的做法（dsh 本体不做任何修改）：
+
+1. 插件自己的 `node_modules` 里带上 `@img/sharp-wasm32`（`dependencies` 声明，安装见下）；
+2. `apply` 时只在 Android 上动作：先定位宿主的 sharp 并试加载，**已经能加载就什么都不做**；
+3. 加载失败时安装一个窄范围的 `Module._resolveFilename` 重定向：只有 `@img/sharp-wasm32/*`（及旧版 sharp 用的 `@img/sharp-libvips-wasm32/*`）这类请求、且只在宿主树解析失败（`MODULE_NOT_FOUND`）时，才改由插件目录里的副本应答。宿主自己的 sharp JS 保持权威；将来宿主树自己装了 wasm 包，原生解析优先，重定向自动让位；
+4. 装好后再次试加载 sharp 验证；仍失败则撤掉重定向并打一条 warning。卸载插件时恢复原解析器。
+
+**安装/升级后必须在插件目录执行一次依赖安装**（wasm 包约 10 MB，来自 npm registry，不需要编译）：
+
+```bash
+cd ~/dsh-plugins/dsh-termux-shell
+npm install --omit=dev --legacy-peer-deps
+```
+
+`--legacy-peer-deps` 是必需的：插件对 `@deepseek-ai/dsh-*` 的 peerDependencies 在插件目录里解析不到，npm 的默认 peer 解析会崩（`Cannot read properties of null (reading 'children')`）。缺了这一步插件仍正常加载，但图片问题依旧，启动日志会出现 `dsh-termux-shell: image reads/uploads stay unavailable because @img/sharp-wasm32 is not installed...`。
+
+版本匹配：wasm 包与宿主 sharp 的 `major.minor` 一致即可（当前 dsh 0.3.0-rc.3 带 sharp 0.35.5，插件依赖 `~0.35.5`）。不一致时插件打 warning 但仍尝试安装，sharp 自己的 libvips 版本检查是最终权威。dsh 升级换了 sharp 大版本后，把插件的 `@img/sharp-wasm32` 依赖同步到对应版本再 `npm install`。
+
+已验证（vivo X200 / Android 16 / Termux，dsh 0.3.0-rc.3）：PNG/JPEG/WebP/GIF 解码与编码、4000×3000 缩放到 800px、EXIF `.rotate()`、真实工作区 PNG 读取全部通过。
+
+限制：
+
+- WebAssembly 解码比原生慢（大图首次解码秒级），属预期；
+- HEIC/HEIF（部分安卓相机默认格式）仍不受支持——这是 dsh 部署层只接受 PNG/JPEG/WebP/GIF 的限制，与本平台无关，先转成 JPEG 再读；
+- 读取共享存储（`/storage/emulated/0`）里的图片仍需 Termux 已执行过 `termux-setup-storage` 并授予存储权限，这是 Android 权限问题，不在本插件范围内。
+
 ## 安装
 
 ```bash
@@ -111,6 +149,8 @@ dsh plugin --profile <profile> add ~/dsh-plugins/dsh-termux-shell
 ```
 
 Termux 上的完整步骤见 **[docs/INSTALL-Termux.md](docs/INSTALL-Termux.md)**：包含 `github.com` 被阻断时的 zip 安装方式、为什么不能从 npm 装、以及升级/卸载/排障。要点：源码和 profile 放在 `$HOME`（不要放 `/storage/emulated/0`），Node ≥ 24.9，pnpm 在 PATH。
+
+0.5.0 起安装/升级后还要在插件目录执行 `npm install --omit=dev --legacy-peer-deps` 拉取 sharp 的 WebAssembly 绑定（见上文「图片兼容」），否则图片读写仍不可用。
 
 本包声明了 `dsh.bundle`，所以安装后会自动加入该 profile 的 `dsh.profile.bundles`（即默认启用）。插件行由包内的 `cordis.patch.yml` 插入（`id: termux-bash`），**不需要**手改 profile 的 patch 层。
 
@@ -147,7 +187,7 @@ Termux 上的完整步骤见 **[docs/INSTALL-Termux.md](docs/INSTALL-Termux.md)*
 
 | 字段 | 要求 |
 |---|---|
-| `engines.dsh` | `>=0.2.2-rc.3 <0.3.0` |
+| `engines.dsh` | `>=0.2.2-rc.3 <0.4.0` |
 
 dsh 在加载 profile 时会先读 `engines.dsh`（优先于 `@deepseek-ai/dsh-*` peerDependencies）做兼容性判定；不满足时该插件行会被禁用并在 stderr 打印未满足的要求，而不是等到运行时才报错。升级 dsh 到 0.3 之前需要先在本插件里放宽/更新这个范围。
 
@@ -162,6 +202,7 @@ dsh-termux-shell/
 │   ├── index.js        # 插件定义：Config、termux_bash 工具、system prompt 章节
 │   ├── compat.js       # Android 兼容：会话日志硬链接失败时改用 rename 发布
 │   ├── terminal-compat.js # Android 兼容：给 subprocess-local 注入 Linux 进程检查器（侧边栏终端）
+│   ├── image-compat.js # Android 兼容：sharp WebAssembly 回退（read_image / 图片上传）
 │   └── termux.js       # 纯函数：shell 解析、环境构造、结果渲染、模型可见文案
 ├── locale/             # en/zh 显示元数据
 ├── icon.svg
@@ -170,6 +211,7 @@ dsh-termux-shell/
 ├── test/
 │   ├── compat.test.mjs # 会话日志 rename 兜底（假服务 + 真实临时目录）
 │   ├── terminal-compat.test.mjs # 进程检查器注入：平台判定、既有值、注入点、加载失败
+│   ├── image-compat.test.mjs # sharp 回退：重定向 mechanics、平台判定、依赖缺失、版本告警
 │   └── termux.test.mjs # node --test 单元测试
 ├── README.md
 ├── LICENSE
@@ -183,7 +225,7 @@ cd ~/dsh-plugins/dsh-termux-shell
 node --test
 ```
 
-单元测试覆盖环境构造、shell 解析、结果渲染、模型可见文案（含工作区/临时文件约定的关键词与两处文本的一致性）以及进程检查器注入；端到端验证通过 `dsh <profile> '用 termux_bash 执行 …'` 和重启后的 Web 侧边栏 **新建终端** 完成。
+单元测试覆盖环境构造、shell 解析、结果渲染、模型可见文案（含工作区/临时文件约定的关键词与两处文本的一致性）、进程检查器注入以及 sharp 回退（39 项）；端到端验证通过 `dsh <profile> '用 termux_bash 执行 …'`、重启后的 Web 侧边栏 **新建终端**，以及 `read_image` 读取真实 PNG 完成。
 
 ## 安全说明
 
@@ -195,6 +237,11 @@ MIT License，见 [LICENSE](LICENSE)。
 
 ## 变更记录
 
+- **0.5.0**
+  - 修复 Android 上 `read_image` 与 Web 图片上传必然失败的问题（`Could not load the "sharp" module using the android-arm64 runtime`）：新增 `lib/image-compat.js`，插件自带 `@img/sharp-wasm32`，通过窄范围 `Module._resolveFilename` 重定向让宿主自己的 sharp 走其文档化的 WebAssembly 回退；dsh 安装树零改动，卸载即还原。
+  - 新增 `dependencies: { "@img/sharp-wasm32": "~0.35.5" }`；安装/升级后需在插件目录 `npm install --omit=dev --legacy-peer-deps`。
+  - 新增 `test/image-compat.test.mjs`（12 项）与 `./image-compat` 导出，`node --test` 39 项通过。
+  - 修正 README「版本要求」表与 package.json 不一致的 `engines.dsh` 范围（实际为 `>=0.2.2-rc.3 <0.4.0`）。
 - **0.4.0**
   - 修复 Web 侧边栏 **新建终端** 在 Android 上必然失败的问题（`subprocess-local: terminal inspection is unsupported on platform android`）：新增 `lib/terminal-compat.js`，通过 `subprocess.terminalInspector` 注入 `createProcessInspector('linux', …)`。
   - 新增 `test/terminal-compat.test.mjs`（5 项）与 `./terminal-compat` 导出，`node --test` 27 项通过。

@@ -1,7 +1,7 @@
 {
   "name": "dsh-termux-shell",
-  "version": "0.4.0",
-  "description": "Termux/Android compatibility for DeepSeek Harness: termux_bash tool (no sandbox backend), a session-log hard-link fallback, and the Android process inspector the Web sidebar terminal needs",
+  "version": "0.5.0",
+  "description": "Termux/Android compatibility for DeepSeek Harness: termux_bash tool (no sandbox backend), a session-log hard-link fallback, the Android process inspector the Web sidebar terminal needs, and a sharp WebAssembly fallback that makes image reads and uploads work",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -9,6 +9,7 @@
     "./client": "./client.js",
     "./compat": "./lib/compat.js",
     "./terminal-compat": "./lib/terminal-compat.js",
+    "./image-compat": "./lib/image-compat.js",
     "./termux": "./lib/termux.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
@@ -19,6 +20,7 @@
     "lib/compat.js",
     "lib/termux.js",
     "lib/terminal-compat.js",
+    "lib/image-compat.js",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
@@ -56,6 +58,9 @@
     "@deepseek-ai/dsh-system-prompt": "*",
     "@deepseek-ai/dsh-tools": "*",
     "@deepseek-ai/schemastery": "*"
+  },
+  "dependencies": {
+    "@img/sharp-wasm32": "~0.35.5"
   },
   "scripts": {
     "test": "node --test"
