@@ -48,7 +48,7 @@ ls "$HOME/dsh-plugins/dsh-termux-shell"
 node -e "console.log(require(process.env.HOME + '/dsh-plugins/dsh-termux-shell/package.json').version)"
 ```
 
-版本应为 `0.5.0` 或更新（0.2.0 修复了 Android 上会话日志硬链接失败的问题，低于它每个会话的首条消息都会报 `EACCES`；0.3.0 起带有工作区/临时文件约定，避免草稿漂到 `$HOME`；0.4.0 起修复 Web 侧边栏终端；0.5.0 起修复 `read_image` 与图片上传）。
+版本应为 `0.6.0` 或更新（0.2.0 修复了 Android 上会话日志硬链接失败的问题，低于它每个会话的首条消息都会报 `EACCES`；0.3.0 起带有工作区/临时文件约定，避免草稿漂到 `$HOME`；0.4.0 起修复 Web 侧边栏终端；0.5.0 起修复图片解码；0.6.0 起修复所有类型文件的上传入库）。
 
 ## 1.5 安装图片支持依赖（0.5.0 起必需）
 
@@ -101,6 +101,7 @@ dsh web
 - 0.3.0 起，新会话的 system prompt 里应出现“把草稿放 `<workspace>/.tmp/`、一次性文件用 `$TMPDIR`、不要往 `$HOME` 根写脚本”的约定；没有说明插件没生效或仍是旧版本。
 - Web 的 **Plugins** → `dsh-termux-shell` → `termux-bash` 行，页面底部有参数表单（0.1.2 起）。
 - 0.5.0 起，让模型 `read_image` 读一张 PNG/JPEG/WebP/GIF，或在聊天框上传一张图片：应正常显示而不是报 sharp android-arm64 错误；启动日志应有 `dsh-termux-shell: sharp WebAssembly fallback active...`。
+- 0.6.0 起，在聊天框上传任意文件（图片、音频、Word 等）：应正常入库而不是报 `EACCES: permission denied, open '/data/data'` 或硬链接 `EACCES`；启动日志应有 `dsh-termux-shell: Android-safe attachment publication active...`。
 - 命令行核对组合结果：
 
 ```bash
@@ -154,6 +155,8 @@ dsh plugin --profile web remove dsh-termux-shell
 | 内置 bash 报 `SANDBOX_UNAVAILABLE` | 这是预期行为；改用 `termux_bash`（`danger-full-access` 预设下内置 bash 也可用） |
 | 侧边栏「新建终端」报 `subprocess-local: terminal inspection is unsupported on platform android` | Android 上 `createProcessInspector` 没有可用的平台分支；升级插件到 0.4.0+ 并重启 dsh。若仍失败，查看 dsh 启动日志里是否出现 `dsh-termux-shell: the Web sidebar terminal stays unavailable...`（说明找不到 dsh 安装树里的 `lib/runner-launch-*.js`） |
 | 读图/传图报 `Could not load the "sharp" module using the android-arm64 runtime` | sharp 没有 Android 原生绑定；升级插件到 0.5.0+ 并在插件目录执行 `npm install --omit=dev --legacy-peer-deps`，然后重启 dsh（或触发一次 profile recomposition） |
+| 上传任何文件报 `EACCES: permission denied, open '/data/data'` | 附件发布把目录 fsync 走到系统根，Android 不允许；升级插件到 0.6.0+ 并重启 dsh |
+| 上传报 `EACCES ... link ...attachments...` | Android 拒绝硬链接发布附件对象/别名；升级插件到 0.6.0+（改用 rename/符号链接）并重启 dsh |
 | 启动日志 `image reads/uploads stay unavailable because @img/sharp-wasm32 is not installed` | 上一行的依赖安装没做或失败；进插件目录重跑 `npm install --omit=dev --legacy-peer-deps` |
 | 启动日志 `sharp ... and the bundled @img/sharp-wasm32 ... differ in major.minor` | dsh 升级换了 sharp 版本；把插件依赖 `@img/sharp-wasm32` 改成宿主 sharp 的 `major.minor` 对应版本后重新 `npm install` |
 | 图片是 HEIC/HEIF 读不了 | dsh 部署层只接受 PNG/JPEG/WebP/GIF，与插件无关；先转成 JPEG |

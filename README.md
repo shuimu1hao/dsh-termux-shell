@@ -1,6 +1,6 @@
 # dsh-termux-shell
 
-DeepSeek Harness（dsh）在 **Android / Termux** 上的兼容插件：注册一个 `termux_bash` 工具，通过 `ctx.subprocess` 直接运行 `bash -c`；同时补上 Android 缺少的三处平台支持——会话日志的原子发布（硬链接被拒时改用 rename）、**侧边栏终端所需的进程检查器**，以及**图片读写所需的 sharp WebAssembly 回退**（0.5.0 起）。
+DeepSeek Harness（dsh）在 **Android / Termux** 上的兼容插件：注册一个 `termux_bash` 工具，通过 `ctx.subprocess` 直接运行 `bash -c`；同时补上 Android 缺少的四处平台支持——会话日志的原子发布（硬链接被拒时改用 rename）、**侧边栏终端所需的进程检查器**、**图片解码所需的 sharp WebAssembly 回退**（0.5.0 起），以及**附件上传所需的 Android 安全发布路径**（0.6.0 起）。
 
 ## 适用范围（Environment / Compatibility）
 
@@ -12,7 +12,8 @@ DeepSeek Harness（dsh）在 **Android / Termux** 上的兼容插件：注册一
 | 0.2.0 | vivo X200（V2415A）+ Android 16（API 36）+ OriginOS + Termux | 已在该环境实测（`node --test` 19 项 + `dsh web` 端到端） |
 | 0.3.0 | 同上（vivo X200 / Android 16 / OriginOS + Termux） | 只改模型可见文案与文档，未新增平台相关代码，`node --test` 21 项通过 |
 | 0.4.0 | 同上（vivo X200 / Android 16 / OriginOS + Termux） | 新增侧边栏终端的 Android 进程检查器（见下文），`node --test` 27 项通过 |
-| 0.5.0 | 同上（vivo X200 / Android 16 / OriginOS + Termux，dsh 0.3.0-rc.3） | 当前版本；新增 sharp WebAssembly 回退，修复 `read_image` 与图片上传（见下文），`node --test` 39 项通过 |
+| 0.5.0 | 同上（vivo X200 / Android 16 / OriginOS + Termux，dsh 0.3.0-rc.3） | 新增 sharp WebAssembly 回退，修复图片解码（见下文），`node --test` 39 项通过 |
+| 0.6.0 | 同上（vivo X200 / Android 16 / OriginOS + Termux，dsh 0.3.0-rc.3） | 当前版本；新增附件上传的 Android 安全发布路径，修复所有类型文件上传（见下文），`node --test` 48 项通过 |
 
 **0.2.0 也不保证适用于其他手机/系统。** 原因：
 
@@ -47,6 +48,7 @@ Android 的 `/proc` 就是 Linux 的那一套，`LinuxProcessInspector` 在同 U
 - **Web 侧边栏终端**（0.4.0 起）：安装 Android 上缺失的进程检查器，使右侧边栏的 **新建终端** 能正常分配 PTY、显示输出、响应 Ctrl-C 并干净退出
 - **会话日志原子发布**（0.2.0 起）：硬链接被 Android 拒绝时改用 rename，会话首条消息不再报 `EACCES ... link`
 - **图片读写**（0.5.0 起）：为宿主的 sharp 提供 WebAssembly 绑定，`read_image` 工具和 Web 界面上传/预览图片不再报 `Could not load the "sharp" module using the android-arm64 runtime`
+- **附件上传**（0.6.0 起）：图片、音频、Word 等所有文件的上传/入库不再报 `EACCES: permission denied, open '/data/data'` 或硬链接 `EACCES`；发布改用 rename/符号链接，目录 fsync 只到 `DSH_HOME` 为止
 
 ## 工作区与临时文件约定（0.3.0）
 
@@ -142,6 +144,29 @@ npm install --omit=dev --legacy-peer-deps
 - HEIC/HEIF（部分安卓相机默认格式）仍不受支持——这是 dsh 部署层只接受 PNG/JPEG/WebP/GIF 的限制，与本平台无关，先转成 JPEG 再读；
 - 读取共享存储（`/storage/emulated/0`）里的图片仍需 Termux 已执行过 `termux-setup-storage` 并授予存储权限，这是 Android 权限问题，不在本插件范围内。
 
+## 附件上传兼容（Android 发布路径，0.6.0）
+
+sharp 修好之后，上传仍然失败——而且**不止图片，音频、Word 等一切文件都失败**。原因是 `LocalAttachmentStore` 的发布路径还有两处 Android 致命步骤（与解码无关）：
+
+1. **系统目录 fsync**：`ensureDurableHome` 为了崩溃持久性，把 `DSH_HOME` 的每一级祖先目录都 `open(O_RDONLY)` + `fsync` 一路到文件系统根。Android 上 `/data/data`、`/data`、`/` 对 Termux uid 不可读，于是**任何文件的第一次入库**都报：
+
+   ```
+   EACCES: permission denied, open '/data/data'
+   ```
+
+2. **硬链接发布**：对象与显示名别名都用 `link(2)` 发布，Android 在应用私有存储上拒绝硬链接（`EACCES`）——与会话日志那个问题同源。
+
+本插件在 `apply` 时通过 `ctx.inject(['attachments'], …)` 拿到挂载的 store 实例，只包住四个保存方法（`saveImage` / `saveImages` / `saveFile` / `saveFileStream`），用 Android 安全原语发布**完全相同的内容寻址布局**：
+
+- 暂存写入 + 文件 fsync 照旧；发布优先硬链接，被拒时改用**原子 rename**；
+- 显示名别名：硬链接 → 符号链接 → 复制，逐级回退；
+- 目录 fsync 只走到 `DSH_HOME` 为止，绝不进入不可读的系统祖先（持久性保证在 Android 上放宽为尽力而为，文档在此明示）；
+- EEXIST 去重仍按 sha256 校验，损坏对象报 `ATTACHMENT_CORRUPT`，与原实现一致。
+
+**读取路径一行不改**：原 `readImage` / `readFileStream` / `readImageRequest` 按摘要校验同一路径，直接可用。**图片归一化策略保持权威**：包装调用宿主包自己导出的 `prepareImageFile`，准入限制、缩放、编码与 shipped 策略完全一致。dsh 本体不做任何修改；卸载时恢复原方法。
+
+已验证（vivo X200 / Android 16 / Termux，dsh 0.3.0-rc.3，真实宿主包往返）：3000×2000 PNG 经真实 sharp 归一化入库（2508×1672）、`readImageFile` 读回、模型请求变体生成、中文名 `.docx` 上传读回、512 KiB 分块音频流上传读回、多图批量入库，全部通过。
+
 ## 安装
 
 ```bash
@@ -203,6 +228,7 @@ dsh-termux-shell/
 │   ├── compat.js       # Android 兼容：会话日志硬链接失败时改用 rename 发布
 │   ├── terminal-compat.js # Android 兼容：给 subprocess-local 注入 Linux 进程检查器（侧边栏终端）
 │   ├── image-compat.js # Android 兼容：sharp WebAssembly 回退（read_image / 图片上传）
+│   ├── attachment-compat.js # Android 兼容：附件发布改 rename/符号链接，目录 fsync 不进系统祖先
 │   └── termux.js       # 纯函数：shell 解析、环境构造、结果渲染、模型可见文案
 ├── locale/             # en/zh 显示元数据
 ├── icon.svg
@@ -212,6 +238,7 @@ dsh-termux-shell/
 │   ├── compat.test.mjs # 会话日志 rename 兜底（假服务 + 真实临时目录）
 │   ├── terminal-compat.test.mjs # 进程检查器注入：平台判定、既有值、注入点、加载失败
 │   ├── image-compat.test.mjs # sharp 回退：重定向 mechanics、平台判定、依赖缺失、版本告警
+│   ├── attachment-compat.test.mjs # 附件发布：对象/别名/去重/损坏/流式/批量/中止/还原
 │   └── termux.test.mjs # node --test 单元测试
 ├── README.md
 ├── LICENSE
@@ -225,7 +252,7 @@ cd ~/dsh-plugins/dsh-termux-shell
 node --test
 ```
 
-单元测试覆盖环境构造、shell 解析、结果渲染、模型可见文案（含工作区/临时文件约定的关键词与两处文本的一致性）、进程检查器注入以及 sharp 回退（39 项）；端到端验证通过 `dsh <profile> '用 termux_bash 执行 …'`、重启后的 Web 侧边栏 **新建终端**，以及 `read_image` 读取真实 PNG 完成。
+单元测试覆盖环境构造、shell 解析、结果渲染、模型可见文案（含工作区/临时文件约定的关键词与两处文本的一致性）、进程检查器注入、sharp 回退以及附件发布（48 项）；端到端验证通过 `dsh <profile> '用 termux_bash 执行 …'`、重启后的 Web 侧边栏 **新建终端**、`read_image` 读取真实 PNG，以及真实宿主包的上传/读回往返完成。
 
 ## 安全说明
 
@@ -237,6 +264,9 @@ MIT License，见 [LICENSE](LICENSE)。
 
 ## 变更记录
 
+- **0.6.0**
+  - 修复所有类型文件上传必然失败的问题：`LocalAttachmentStore` 发布时把目录 fsync 走到文件系统根（Android 上 `EACCES: permission denied, open '/data/data'`），且用硬链接发布对象/别名（Android 拒绝 `link(2)`）。新增 `lib/attachment-compat.js`，包住挂载 store 的四个保存方法，用暂存+fsync+rename/符号链接发布相同的内容寻址布局，目录 fsync 只到 `DSH_HOME`；读取路径与归一化策略不变，dsh 本体零改动。
+  - 新增 `test/attachment-compat.test.mjs`（9 项）与 `./attachment-compat` 导出，`node --test` 48 项通过；真实宿主包往返（图片归一化入库/读回、请求变体、docx、分块音频流、批量）全部通过。
 - **0.5.0**
   - 修复 Android 上 `read_image` 与 Web 图片上传必然失败的问题（`Could not load the "sharp" module using the android-arm64 runtime`）：新增 `lib/image-compat.js`，插件自带 `@img/sharp-wasm32`，通过窄范围 `Module._resolveFilename` 重定向让宿主自己的 sharp 走其文档化的 WebAssembly 回退；dsh 安装树零改动，卸载即还原。
   - 新增 `dependencies: { "@img/sharp-wasm32": "~0.35.5" }`；安装/升级后需在插件目录 `npm install --omit=dev --legacy-peer-deps`。

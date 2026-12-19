@@ -1,7 +1,7 @@
 {
   "name": "dsh-termux-shell",
-  "version": "0.5.0",
-  "description": "Termux/Android compatibility for DeepSeek Harness: termux_bash tool (no sandbox backend), a session-log hard-link fallback, the Android process inspector the Web sidebar terminal needs, and a sharp WebAssembly fallback that makes image reads and uploads work",
+  "version": "0.6.0",
+  "description": "Termux/Android compatibility for DeepSeek Harness: termux_bash tool (no sandbox backend), a session-log hard-link fallback, the Android process inspector the Web sidebar terminal needs, a sharp WebAssembly fallback for image decoding, and Android-safe attachment publication for uploads",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -10,6 +10,7 @@
     "./compat": "./lib/compat.js",
     "./terminal-compat": "./lib/terminal-compat.js",
     "./image-compat": "./lib/image-compat.js",
+    "./attachment-compat": "./lib/attachment-compat.js",
     "./termux": "./lib/termux.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
@@ -21,6 +22,7 @@
     "lib/termux.js",
     "lib/terminal-compat.js",
     "lib/image-compat.js",
+    "lib/attachment-compat.js",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
